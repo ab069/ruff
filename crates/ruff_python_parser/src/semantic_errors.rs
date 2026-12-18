@@ -567,6 +567,20 @@ impl SemanticSyntaxChecker {
         }
     }
 
+    /// Emit a [`SemanticSyntaxErrorKind::InvalidStarExpression`] for each replacement field of an
+    /// f-string or t-string, including those in format specs, whose expression is starred.
+    fn invalid_star_in_interpolations<Ctx: SemanticSyntaxContext>(
+        elements: &ast::InterpolatedStringElements,
+        ctx: &Ctx,
+    ) {
+        for interpolation in elements.interpolations() {
+            Self::invalid_star_expression(&interpolation.expression, ctx);
+            if let Some(format_spec) = &interpolation.format_spec {
+                Self::invalid_star_in_interpolations(&format_spec.elements, ctx);
+            }
+        }
+    }
+
     fn multiple_star_expression<Ctx: SemanticSyntaxContext>(
         ctx: &Ctx,
         expr_ctx: ExprContext,
@@ -1041,6 +1055,29 @@ impl SemanticSyntaxChecker {
                     Self::invalid_star_expression(value, ctx);
                 }
                 Self::yield_outside_function(ctx, expr, YieldOutsideFunctionKind::Yield);
+            }
+            Expr::FString(ast::ExprFString { value, .. }) => {
+                // test_err starred_expression_in_f_string
+                // f"{*x}"
+                // f"{*[]}"
+                // f"{x:{*y}}"
+                // f"{*x=}"
+
+                // test_ok starred_tuple_in_f_string
+                // f"{*x,}"
+                // f"{*x, *y}"
+                for f_string in value.f_strings() {
+                    Self::invalid_star_in_interpolations(&f_string.elements, ctx);
+                }
+            }
+            Expr::TString(ast::ExprTString { value, .. }) => {
+                // test_err starred_expression_in_t_string
+                // # parse_options: {"target-version": "3.14"}
+                // t"{*x}"
+                // t"{x:{*y}}"
+                for t_string in value {
+                    Self::invalid_star_in_interpolations(&t_string.elements, ctx);
+                }
             }
             Expr::Attribute(ast::ExprAttribute {
                 attr,
